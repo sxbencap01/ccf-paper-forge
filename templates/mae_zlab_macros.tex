@@ -1,0 +1,61 @@
+% ============================================================================
+% CCF Paper Forge — ZLab & MAE Top-Conference LaTeX Preamble Macros
+% Drop into your main.tex preamble (verify compatibility with target venue .sty)
+% ============================================================================
+
+% 1. Micro-typography (helps eliminate widow lines, LA.1)
+\usepackage{microtype}
+
+% 2. Method name macro with automatic trailing space (P.3)
+\usepackage{xspace}
+\newcommand{\method}{MethodName\xspace}
+
+% 3. Soft citation & internal link colors (MAE style, C.10)
+\usepackage{xcolor}
+\usepackage[pagebackref=false, breaklinks=true, colorlinks,
+            citecolor=citecolor, linkcolor=linkcolor, bookmarks=false]{hyperref}
+\definecolor{citecolor}{HTML}{0071BC} % Citations (soft blue)
+\definecolor{linkcolor}{HTML}{ED1C24} % Internal refs, figs, tables, TOC
+
+% 4. Clean URL line breaking
+\usepackage{url}
+\def\UrlBreaks{\do\/\do-}
+
+% 5. Compact bold inline paragraph headings (MAE style, F.5)
+%    Use sentence case: \paragraph{Mask sampling strategy.}
+\renewcommand{\paragraph}[1]{\vspace{1.25mm}\noindent\textbf{#1}}
+
+% 6. Captions slightly smaller than body text (check venue policy first)
+\usepackage[font=footnotesize,position=bottom]{caption}
+
+% 7. MAE / Kaiming He vertical-line-free table macros (Figure Guide)
+\usepackage{array}
+\newcolumntype{x}[1]{>{\centering\arraybackslash}p{#1pt}}
+\newlength\savewidth
+\newcommand\shline{\noalign{\global\savewidth\arrayrulewidth
+  \global\arrayrulewidth 1pt}\hline\noalign{\global\arrayrulewidth\savewidth}}
+\newcommand{\tablestyle}[2]{\setlength{\tabcolsep}{#1}%
+  \renewcommand{\arraystretch}{#2}\centering\footnotesize}
+
+% 8. Toggleable author comments (flip to \commentsfalse before submission/arXiv, SUB.3)
+\newif\ifcomments
+\commentstrue
+% \commentsfalse
+\newcommand{\authornote}[2]{\ifcomments{\color{orange}[#1: #2]}\fi}
+
+% ============================================================================
+% Example MAE-Style Table (zero vertical lines, bold best per column only)
+% ============================================================================
+% \begin{table}[t]
+% {\tablestyle{4pt}{1.1}
+% \begin{tabular}{lx{54}x{54}x{54}}
+% method & top-1 acc. (\%) & params (M) & FLOPs (G) \\
+% \shline
+% ResNet-50 & 76.1 & 25.6 & 4.1 \\
+% ViT-B & 81.8 & 86.6 & 17.6 \\
+% \method (ours) & \textbf{83.1} & 28.4 & 4.5 \\
+% \shline
+% \end{tabular}}
+% \caption{Comparison with previous methods on ImageNet-1K. Best accuracy is bolded.}
+% \label{tab:main_results}
+% \end{table}

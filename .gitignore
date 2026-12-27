@@ -1,0 +1,7 @@
+__pycache__/
+*.py[cod]
+*.pdf
+phase*_results.md
+PAPER_CHECK_REPORT*.md
+.DS_Store
+Thumbs.db
