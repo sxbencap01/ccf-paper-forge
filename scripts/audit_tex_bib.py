@@ -521,16 +521,213 @@ def audit_bib(bib_files: List[Path], cited_keys: set) -> Tuple[List[Finding], Di
     return findings, stats
 
 
-def render_markdown(tex_path: Path, findings: List[Finding], stats: Dict[str, int]) -> str:
+def _clean_latex_for_counting(text: str) -> str:
+    """Convert LaTeX markup into plain readable prose for accurate sentence/word counting."""
+    s = re.sub(r"\\cite[a-zA-Z]*\*?(?:\[[^\]]*\])*\{[^}]*\}", "", text)
+    s = re.sub(r"\\(?:textbf|textit|emph|underline|texttt|mathrm|text)\{([^}]*)\}", r"\1", s)
+    s = re.sub(r"\\[a-zA-Z]+\*?(?:\[[^\]]*\])?(?:\{([^}]*)\})?", lambda m: m.group(1) if m.group(1) else " ", s)
+    s = re.sub(r"\$[^$]+\$", " NUM ", s)
+    s = re.sub(r"[{}~]", " ", s)
+    return " ".join(s.split())
+
+
+def _split_sentences(plain_text: str) -> List[str]:
+    """Split English academic prose into sentences while protecting abbreviations and decimals."""
+    protected = plain_text
+    abbrevs = [
+        "e.g.", "i.e.", "et al.", "Fig.", "Figs.", "Tab.", "Sec.", "Eq.", "Eqs.",
+        "vs.", "No.", "Dr.", "Prof.", "etc.", "cf.", "al.",
+    ]
+    for idx, ab in enumerate(abbrevs):
+        protected = re.sub(re.escape(ab), f"__ABBR{idx}__", protected, flags=re.IGNORECASE)
+    # Protect decimal numbers like 81.2
+    protected = re.sub(r"(\d)\.(\d)", r"\1__DOT__\2", protected)
+    raw_sents = re.split(r"(?<=[.!?])\s+", protected.strip())
+    sents: List[str] = []
+    for rs in raw_sents:
+        s = rs.replace("__DOT__", ".")
+        for idx, ab in enumerate(abbrevs):
+            s = s.replace(f"__ABBR{idx}__", ab)
+        s = s.strip()
+        if s:
+            sents.append(s)
+    return sents
+
+
+def _word_count(sentence: str) -> int:
+    return len(re.findall(r"[A-Za-z0-9]+(?:[-'][A-Za-z0-9]+)*", sentence))
+
+
+def audit_journal_mirror(
+    tex_files: List[Path],
+    main_dir: Path,
+    highlights_path: Optional[str] = None,
+) -> Tuple[List[Finding], Dict[str, int]]:
+    """Run Journal Mirror Mode checks: Abstract 10-sent/15-25w, Intro 3x<=25w contributions, <=85-char Highlights."""
+    findings: List[Finding] = []
+    stats: Dict[str, int] = {
+        "abstract_sentences": 0,
+        "contrib_bullets": 0,
+        "highlights_items": 0,
+    }
+
+    full_body_parts: List[Tuple[str, str]] = []
+    for tf in tex_files:
+        rel = str(tf.relative_to(main_dir)) if tf.is_relative_to(main_dir) else tf.name
+        cleaned_lines = [strip_tex_comment(ln) for ln in tf.read_text(encoding="utf-8", errors="replace").splitlines()]
+        full_body_parts.append((rel, "\n".join(cleaned_lines)))
+
+    joined_rel = full_body_parts[0][0] if full_body_parts else "main.tex"
+    joined_tex = "\n".join(part for _, part in full_body_parts)
+
+    # 1. Abstract sentence count & per-sentence 15-25 word check (JM-ABS)
+    abs_m = re.search(r"\\begin\{abstract\}(.*?)\\end\{abstract\}", joined_tex, re.DOTALL)
+    if abs_m:
+        abs_plain = _clean_latex_for_counting(abs_m.group(1))
+        sents = _split_sentences(abs_plain)
+        stats["abstract_sentences"] = len(sents)
+        if 9 <= len(sents) <= 10:
+            findings.append(
+                Finding("PASS", "JM-ABS-CNT", "Journal Mirror", joined_rel, 0, r"\begin{abstract}",
+                        f"Abstract has {len(sents)} sentences (matches Journal Mirror target: 9-10 sentences).")
+            )
+        else:
+            findings.append(
+                Finding("WARN", "JM-ABS-CNT", "Journal Mirror", joined_rel, 0, r"\begin{abstract}",
+                        f"Abstract has {len(sents)} sentences; Journal Mirror target is 10 sentences (9-10 acceptable).")
+            )
+        bad_len = 0
+        for idx, sent in enumerate(sents, start=1):
+            wc = _word_count(sent)
+            if wc < 15 or wc > 25:
+                bad_len += 1
+                findings.append(
+                    Finding("WARN", "JM-ABS-LEN", "Journal Mirror", joined_rel, 0, sent[:70],
+                            f"Abstract S{idx} has {wc} words (target: 15-25 words).")
+                )
+        if sents and bad_len == 0:
+            findings.append(
+                Finding("PASS", "JM-ABS-LEN", "Journal Mirror", joined_rel, 0, r"\begin{abstract}",
+                        f"All {len(sents)} Abstract sentences fall within the 15-25 word target range.")
+            )
+    else:
+        findings.append(
+            Finding("WARN", "JM-ABS-CNT", "Journal Mirror", joined_rel, 0, r"\begin{abstract}",
+                    "No \\begin{abstract}...\\end{abstract} block found for Journal Mirror check.")
+        )
+
+    # 2. Introduction contribution bullets: expect 3 bullets, each 1 sentence & <=25 words (JM-CONTRIB)
+    intro_m = re.search(
+        r"\\section\*?\{[^}]*Introduction[^}]*\}(.*?)(?=\\section\*?\{|\\end\{document\}|\Z)",
+        joined_tex,
+        re.DOTALL | re.IGNORECASE,
+    )
+    if intro_m:
+        intro_text = intro_m.group(1)
+        list_blocks = list(re.finditer(r"\\begin\{(itemize|enumerate)\}(.*?)\\end\{\1\}", intro_text, re.DOTALL))
+        if not list_blocks:
+            findings.append(
+                Finding("WARN", "JM-CONTRIB-CNT", "Journal Mirror", joined_rel, 0, r"\section{Introduction}",
+                        "No contribution bullet list (itemize/enumerate) found in Introduction (expected 3 bullets: 1 discovery + 2 solutions).")
+            )
+        else:
+            contrib_block = list_blocks[-1].group(2)
+            raw_items = [it.strip() for it in re.split(r"\\item\b", contrib_block) if it.strip()]
+            stats["contrib_bullets"] = len(raw_items)
+            if len(raw_items) == 3:
+                findings.append(
+                    Finding("PASS", "JM-CONTRIB-CNT", "Journal Mirror", joined_rel, 0, raw_items[0][:50],
+                            "Introduction has exactly 3 contribution bullets (target: 1 problem discovery + 2 solutions).")
+                )
+            else:
+                findings.append(
+                    Finding("WARN", "JM-CONTRIB-CNT", "Journal Mirror", joined_rel, 0, raw_items[0][:50] if raw_items else r"\item",
+                            f"Introduction contribution list has {len(raw_items)} bullets; Journal Mirror target is 3 (1 discovery + 2 solutions).")
+                )
+            over_limit = 0
+            for idx, item_raw in enumerate(raw_items, start=1):
+                item_plain = _clean_latex_for_counting(item_raw)
+                wc = _word_count(item_plain)
+                item_sents = _split_sentences(item_plain)
+                if wc > 25:
+                    over_limit += 1
+                    findings.append(
+                        Finding("FAIL", "JM-CONTRIB-LEN", "Journal Mirror", joined_rel, 0, item_plain[:70],
+                                f"Contribution bullet {idx} has {wc} words (exceeds <=25-word limit).")
+                    )
+                if len(item_sents) > 1:
+                    findings.append(
+                        Finding("WARN", "JM-CONTRIB-LEN", "Journal Mirror", joined_rel, 0, item_plain[:70],
+                                f"Contribution bullet {idx} contains {len(item_sents)} sentences (target: 1 crisp sentence).")
+                    )
+            if raw_items and over_limit == 0:
+                findings.append(
+                    Finding("PASS", "JM-CONTRIB-LEN", "Journal Mirror", joined_rel, 0, r"\item",
+                            f"All {len(raw_items)} contribution bullets satisfy the <=25-word limit.")
+                )
+
+    # 3. Highlights character limit check: <=85 chars including spaces (JM-HIGHLIGHTS)
+    hl_items: List[Tuple[str, str]] = []
+    if highlights_path:
+        hp = Path(highlights_path).resolve()
+        if hp.is_file():
+            for raw_ln in hp.read_text(encoding="utf-8", errors="replace").splitlines():
+                line = raw_ln.strip()
+                if not line or line.startswith("#") or line.startswith("%"):
+                    continue
+                line = re.sub(r"^(?:[-*•]|\\item|\d+[.)])\s*", "", line).strip()
+                if line:
+                    hl_items.append((hp.name, line))
+        else:
+            findings.append(
+                Finding("FAIL", "JM-HIGHLIGHTS", "Journal Mirror", str(highlights_path), 0, str(highlights_path),
+                        f"Highlights file not found: {highlights_path}")
+            )
+    else:
+        hl_m = re.search(r"\\begin\{highlights\}(.*?)\\end\{highlights\}", joined_tex, re.DOTALL | re.IGNORECASE)
+        if hl_m:
+            for item_raw in re.split(r"\\item\b", hl_m.group(1)):
+                item_clean = _clean_latex_for_counting(item_raw).strip()
+                if item_clean:
+                    hl_items.append((joined_rel, item_clean))
+
+    if hl_items:
+        stats["highlights_items"] = len(hl_items)
+        bad_hl = 0
+        for idx, (src_name, htxt) in enumerate(hl_items, start=1):
+            clen = len(htxt)
+            if clen > 85:
+                bad_hl += 1
+                findings.append(
+                    Finding("FAIL", "JM-HIGHLIGHTS", "Journal Mirror", src_name, 0, htxt[:70],
+                            f"Highlight {idx} has {clen} characters (exceeds <=85-character journal limit, incl. spaces).")
+                )
+        if bad_hl == 0:
+            findings.append(
+                Finding("PASS", "JM-HIGHLIGHTS", "Journal Mirror", hl_items[0][0], 0, hl_items[0][1][:50],
+                        f"All {len(hl_items)} Highlights satisfy the <=85-character limit (incl. spaces).")
+            )
+
+    return findings, stats
+
+
+def render_markdown(tex_path: Path, findings: List[Finding], stats: Dict[str, int], mode: str = "conference") -> str:
     counts = Counter(f.severity for f in findings)
+    extra_stats = ""
+    if mode == "journal-mirror":
+        extra_stats = (
+            f" | Abstract sents: `{stats.get('abstract_sentences', 0)}`"
+            f" | Contrib bullets: `{stats.get('contrib_bullets', 0)}`"
+            f" | Highlights: `{stats.get('highlights_items', 0)}`"
+        )
     lines = [
         "# Phase 2: Deterministic LaTeX & BibTeX Audit Report",
         "",
         "> **Disclaimer**: Automated deterministic checks can produce false positives or miss context-dependent issues. Verify every finding before editing.",
         "",
-        f"- **Target**: `{tex_path}`",
+        f"- **Target**: `{tex_path}` (Mode: `{mode}`)",
         f"- **Summary**: 🔴 FAIL: **{counts['FAIL']}** | 🟡 WARN: **{counts['WARN']}** | 🟢 PASS: **{counts['PASS']}** | 🔵 INFO: **{counts['INFO']}**",
-        f"- **Stats**: Cited keys: `{stats.get('cited_keys', 0)}` | Bib entries: `{stats.get('bib_entries', 0)}` | arXiv entries to verify: `{stats.get('arxiv_entries', 0)}` | Included figures: `{stats.get('figures_included', 0)}`",
+        f"- **Stats**: Cited keys: `{stats.get('cited_keys', 0)}` | Bib entries: `{stats.get('bib_entries', 0)}` | arXiv entries to verify: `{stats.get('arxiv_entries', 0)}` | Included figures: `{stats.get('figures_included', 0)}`{extra_stats}",
         "",
     ]
 
@@ -556,6 +753,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="CCF Paper Forge Phase 2 Deterministic LaTeX & BibTeX Auditor")
     parser.add_argument("--tex", required=True, help="Path to main .tex file")
     parser.add_argument("--bib", action="append", default=[], help="Optional explicit .bib path(s)")
+    parser.add_argument(
+        "--mode",
+        choices=["conference", "journal-mirror"],
+        default="conference",
+        help="Writing rule profile: 'conference' (default ZLab) or 'journal-mirror' (adds 10-sent/15-25w Abstract, <=25w contributions & <=85-char Highlights checks)",
+    )
+    parser.add_argument("--highlights", default=None, help="Optional path to plain-text/Markdown Highlights file (checked for <=85 chars/item)")
     parser.add_argument("--out", default="phase2_results.md", help="Output Markdown report path")
     parser.add_argument("--json", dest="json_out", default=None, help="Optional JSON report path")
     args = parser.parse_args()
@@ -574,7 +778,12 @@ def main() -> int:
     all_findings = tex_findings + bib_findings
     merged_stats = {**tex_stats, **bib_stats}
 
-    md = render_markdown(main_tex, all_findings, merged_stats)
+    if args.mode == "journal-mirror" or args.highlights:
+        jm_findings, jm_stats = audit_journal_mirror(tex_files, main_tex.parent, args.highlights)
+        all_findings.extend(jm_findings)
+        merged_stats.update(jm_stats)
+
+    md = render_markdown(main_tex, all_findings, merged_stats, mode=args.mode)
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(md, encoding="utf-8")
@@ -584,7 +793,7 @@ def main() -> int:
         jpath.parent.mkdir(parents=True, exist_ok=True)
         jpath.write_text(
             json.dumps(
-                {"stats": merged_stats, "findings": [asdict(f) for f in all_findings]},
+                {"mode": args.mode, "stats": merged_stats, "findings": [asdict(f) for f in all_findings]},
                 ensure_ascii=False,
                 indent=2,
             ),
@@ -593,7 +802,7 @@ def main() -> int:
 
     counts = Counter(f.severity for f in all_findings)
     print(
-        f"[OK] Audited {len(tex_files)} .tex file(s) & {len(bib_files)} .bib file(s) -> {out_path.resolve()} "
+        f"[OK] Audited ({args.mode}) {len(tex_files)} .tex file(s) & {len(bib_files)} .bib file(s) -> {out_path.resolve()} "
         f"(FAIL={counts['FAIL']}, WARN={counts['WARN']}, INFO={counts['INFO']}, PASS={counts['PASS']})"
     )
     return 0
