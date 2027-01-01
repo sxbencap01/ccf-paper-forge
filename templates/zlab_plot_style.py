@@ -26,13 +26,19 @@ ZLAB_COLORS = {
 }
 
 
-def apply_zlab_style() -> None:
+def apply_zlab_style(font: str = "Arial") -> None:
     plt.rcParams.update(
         {
             "font.family": "sans-serif",
-            "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],
+            "font.sans-serif": [font, "Helvetica", "DejaVu Sans"],
+            "mathtext.fontset": "custom",
+            "mathtext.rm": font,
+            "mathtext.it": f"{font}:italic",
+            "mathtext.bf": f"{font}:bold",
             "pdf.fonttype": 42,
             "ps.fonttype": 42,
+            "svg.fonttype": "none",
+            "axes.unicode_minus": False,
             "axes.linewidth": 0.8,
             "axes.edgecolor": "#222222",
             "xtick.color": "#111111",

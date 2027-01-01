@@ -33,7 +33,7 @@ Enter at the user's current stage—do not force earlier stages when upstream wo
 | **1. Ideation & Framing** | Lock problem, novelty, and conflict story | `ccf-idea-optimizer`, `ccf-idea-reviewer`, `ccf-literature-searcher` | **G.2** Core contribution expressible in 2–3 clear sentences; **G.3** explicit unavoidable conflict/tension; **G.1** at most 1 coined core term; concrete closest-work mechanism diff |
 | **2. Experiment & Evidence** | Design & run discriminating experiments | `ccf-experiment-designer`, `ccf-research-engineer`, `ccf-project-scaffolder` | **G.4** Majority of experiments directly back core claims across datasets/baselines; **S.6** planned failure cases; **Fig. 2** concise PyTorch/pseudocode block for core algorithm |
 | **3. Drafting & Polishing** | Write or refine LaTeX manuscript | `ccf-paper-writer`, `ccf-humanization` (+ optional `research-paper-writing`) | Choose Writing Mode: **`conference-story`** ([zlab-writing-rules.md](references/zlab-writing-rules.md), default for 8–9p CVPR/NeurIPS/ICLR) or **`journal-mirror`** ([journal-mirror-writing.md](references/journal-mirror-writing.md), for IEEE Trans/Elsevier SCI: 10-sentence 15–25w Abstract ↔ 10-paragraph mirrored Intro with 1-paragraph-per-method comparisons in P5–P7, 3×≤25w contributions, ≤85-char Highlights & P10 organization). Always enforce [mae_zlab_macros.tex](templates/mae_zlab_macros.tex), zero `subsubsection`/orphan `subsection`, zero AI em-dashes/self-praise words, strict `\citet`/`\citep`. Offer **Draft Mode** (CCFA) vs. **Minimal Suggestion Mode** (ZLab LLM.1) |
-| **4. Dual-Track Visuals** | Produce method figures, plots & tables | **Default Track B**: `ccf-visual-composer` / `paperbanana` + `edit-banana`; **Alt Track A**: ZLab vector HTML/Python + `academic-figure-skill` / `polish-sci-figures` | Load [zlab-figure-table-rules.md](references/zlab-figure-table-rules.md). **Track B is default** for conceptual/method/teaser figures; **Python vector PDF + MAE vertical-line-free tables** always govern quantitative plots & tables |
+| **4. Dual-Track Visuals** | Produce method figures, plots & tables | **Default Track B**: `ccf-visual-composer` / `paperbanana` + `edit-banana`; **Alt Track A**: ZLab vector HTML/Python + `academic-figure-skill` / `polish-sci-figures` | Load [zlab-figure-table-rules.md](references/zlab-figure-table-rules.md) & [palette-and-accessibility.md](references/palette-and-accessibility.md). **Track B is default** for conceptual/method/teaser figures (explicit HEX from `ccfa_*` / `okabe_ito` in prompts); **Python vector PDF + MAE vertical-line-free tables** always govern quantitative plots & tables; lock entity→color mappings globally and audit with `scripts/palette_tool.py` |
 | **5. 6-Phase Exhaustive Audit** | Zero-sampling pre-submission QA | Local `scripts/audit_tex_bib.py` + `ccf-paper-reviewer` + `ccf-integrity-auditor` + `ccf-submission-checker` | Load [exhaustive-audit-protocol.md](references/exhaustive-audit-protocol.md). Compile PDF → run Python deterministic audit → batch LLM review (≤5 rules/batch, read raw figures + full PDF incl. Appendix) → per-section independent ICML/NeurIPS review → parallel live web `.bib` verification → bilingual report with **Ctrl+F searchable strings** |
 | **6. Submission, Rebuttal & Release** | Camera-ready, rebuttal & dissemination | `ccf-submission-checker`, `ccf-rebuttal-writer` | **SUB.1–4** Exact page fill for conference submission, strip `\comments` and source comments before arXiv; **CR.1–4** clean code README; **D.1–6** X thread, blog, 5-min video checklist |
 
@@ -62,12 +62,26 @@ python3 scripts/audit_tex_bib.py --tex path/to/main.tex --mode journal-mirror --
 *(On Windows PowerShell, run `python -X utf8 <skill-dir>\scripts\audit_tex_bib.py --tex path\to\main.tex --out phase2_results.md`.)*
 Optional flags: `--bib path/to/refs.bib` (auto-detected from `\bibliography` / `\addbibresource` if omitted), `--mode {conference,journal-mirror}`, `--highlights path/to/highlights.txt`, `--json` (also write machine-readable summary).
 
+### Export & Audit Top-Journal Color Palettes
+```bash
+# List all 22 built-in palettes (Okabe-Ito, CNS, ZLab, ggsci, Paul Tol, 7 CCFA variants)
+python3 scripts/palette_tool.py --list
+
+# Export unified HEX palette to Python / R / CSS / LaTeX / JSON
+python3 scripts/palette_tool.py --export ccfa_ceramic --format python
+python3 scripts/palette_tool.py --export okabe_ito --format latex
+
+# Audit WCAG contrast, grayscale luminance & Protanopia/Deuteranopia CVD safety
+python3 scripts/palette_tool.py --audit okabe_ito
+```
+
 ## Progressive References
 
 Load only the reference file needed for the current stage:
 - [references/zlab-writing-rules.md](references/zlab-writing-rules.md) — Full 70+ numbered ZLab writing, structure, language, format, layout, citation, appendix, submission & dissemination rules (`conference-story` mode).
 - [references/journal-mirror-writing.md](references/journal-mirror-writing.md) — `journal-mirror` mode (顶刊镜像八股模式): 10-sentence 15–25w Abstract ↔ 10-paragraph Intro with 1-to-1 per-method similarity/difference comparisons, 3×≤25w contributions & ≤85-char Highlights.
 - [references/zlab-figure-table-rules.md](references/zlab-figure-table-rules.md) — Track B & Track A diagram workflows, Matplotlib styling, MAE tables, captions, and page rhythm.
+- [references/palette-and-accessibility.md](references/palette-and-accessibility.md) — Unified top-journal color palette & accessibility spec (core from `ccf-visual-composer`, supplemented by `academic-figure-skill`, `polish-sci-figures` & ZLab: 22 palettes, semantic roles, banned defaults, CVD/grayscale/typography gates).
 - [references/exhaustive-audit-protocol.md](references/exhaustive-audit-protocol.md) — 6-Phase zero-sampling paper-checking protocol, subagent batching (≤5 rules/call), and bilingual PDF report assembly.
 - [templates/mae_zlab_macros.tex](templates/mae_zlab_macros.tex) — Drop-in LaTeX preamble & MAE table macros.
 - [templates/zlab_plot_style.py](templates/zlab_plot_style.py) — Drop-in ZLab Matplotlib plot template.
